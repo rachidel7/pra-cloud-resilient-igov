@@ -1,3 +1,4 @@
 .env
 coffre_s3/*.enc
 journaux/*.log
+coffre_s3/*.sha256
