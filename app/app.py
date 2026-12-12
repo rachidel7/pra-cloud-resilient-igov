@@ -91,15 +91,8 @@ def ajouter():
     if nom:
         conn = get_db_connection()
         cur = conn.cursor()
-        # Trouve le plus petit ID manquant ou MAX(id) + 1
-        cur.execute("""
-            SELECT COALESCE(
-                (SELECT gs FROM generate_series(1, COALESCE((SELECT MAX(id) FROM clients), 0) + 1) gs
-                 WHERE NOT EXISTS (SELECT 1 FROM clients WHERE id = gs)
-                 ORDER BY gs LIMIT 1),
-                1
-            );
-        """)
+        cur.execute("LOCK TABLE clients IN EXCLUSIVE MODE;")
+        cur.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM clients;")
         prochain_id = cur.fetchone()[0]
         cur.execute(
             "INSERT INTO clients (id, nom, ville) VALUES (%s, %s, %s);",
@@ -115,17 +108,17 @@ def ajouter():
 def supprimer(client_id):
     conn = get_db_connection()
     cur = conn.cursor()
+    cur.execute("LOCK TABLE clients IN EXCLUSIVE MODE;")
     cur.execute("DELETE FROM clients WHERE id = %s;", (client_id,))
-    # Compacte les IDs pour éviter tout décalage si l'utilisateur ajoute ensuite
     cur.execute("""
-        WITH renum AS (
-            SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS new_id
+        WITH ordered AS (
+            SELECT ctid, ROW_NUMBER() OVER (ORDER BY id ASC) AS new_id
             FROM clients
         )
         UPDATE clients c
-        SET id = r.new_id
-        FROM renum r
-        WHERE c.id = r.id AND c.id <> r.new_id;
+        SET id = o.new_id
+        FROM ordered o
+        WHERE c.ctid = o.ctid AND c.id IS DISTINCT FROM o.new_id;
     """)
     cur.execute("SELECT setval(pg_get_serial_sequence('clients', 'id'), COALESCE((SELECT MAX(id) FROM clients), 1), true);")
     conn.commit()
@@ -140,3 +133,5 @@ def health():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
 EOF
+
+docker compose up -d --build web
